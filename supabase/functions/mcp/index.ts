@@ -626,13 +626,13 @@ const TOOLS: Tool[] = [
           const { data: u } = await db.from("apify_usage_month").select("ads_this_month").single();
           const { data: st } = await db.from("settings").select("key, value");
           const m = new Map((st ?? []).map((r) => [r.key, r.value]));
-          return { anuncios_usados: u?.ads_this_month ?? 0, tope: Number(m.get("monthly_ads_budget") ?? 1400), usd_cada_1000: Number(m.get("apify_price_per_1000") ?? 3.4) };
+          return { anuncios_usados: u?.ads_this_month ?? 0, tope: Number(m.get("monthly_ads_budget") ?? 800), usd_cada_1000: Number(m.get("apify_price_per_1000") ?? 5.8) };
         })(),
         preguntas: [
           { campo: "evento", pregunta: "¿Para qué es? (con sus palabras; puede ser más de un evento o Always On)", ejemplos: EVENTS, nota: "Con evento solo entran anuncios de venta directa" },
           { campo: "que_buscas", pregunta: "¿Qué tipo de anuncios querés encontrar? (oferta, formato, estilo, qué evitar)" },
           { campo: "paises", pregunta: "¿De qué países traemos contenido?", por_defecto: ["AR", "ES", "MX", "US", "CO", "CL"], otros: ["UY", "PY", "BO", "PE", "EC", "BR"] },
-          { campo: "total", pregunta: "¿Cuántos anuncios en total (aprox.)?", por_defecto: 60, nota: "Se paga cada anuncio que trae Apify (unos USD 3,40 cada 1000 con el actor actual)" },
+          { campo: "total", pregunta: "¿Cuántos anuncios en total (aprox.)?", por_defecto: 60, nota: "Se paga cada anuncio que trae Apify (unos USD 5,80 cada 1000 con el actor actual)" },
           { campo: "tipo_medio", pregunta: "¿Video, imagen o ambos?", por_defecto: "ambos" },
           { campo: "palabras_clave", pregunta: "¿Sumamos o sacamos palabras clave?", por_defecto: [...(client.keywords ?? []), ...(client.competitors ?? [])] },
           { campo: "semanal", pregunta: "¿La repetimos cada semana?", por_defecto: false },

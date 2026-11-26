@@ -47,10 +47,13 @@ function actorInput(startUrls: string[], limitPerUrl: number) {
 export async function startRun(
   startUrls: string[],
   limitPerUrl: number,
-  opts: { token: string; actor: string; webhookUrl?: string },
+  opts: { token: string; actor: string; webhookUrl?: string; maxItems?: number; maxChargeUsd?: number },
 ): Promise<{ runId: string; datasetId: string }> {
   const actor = opts.actor.replace("/", "~");
   let url = `${API}/acts/${actor}/runs?token=${opts.token}`;
+  // Tope duro de Apify: aunque el actor traiga de más, no cobra más que esto
+  if (opts.maxItems) url += `&maxItems=${Math.ceil(opts.maxItems)}`;
+  if (opts.maxChargeUsd) url += `&maxTotalChargeUsd=${opts.maxChargeUsd.toFixed(2)}`;
   if (opts.webhookUrl) {
     const hooks = [
       {

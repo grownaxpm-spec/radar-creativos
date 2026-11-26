@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase, type Client, type Search } from "../lib.ts";
 
-const STATUS: Record<string, string> = { pending: "En cola", running: "Buscando…", done: "Lista", error: "Error" };
+const STATUS: Record<string, string> = { pending: "En cola", starting: "Arrancando…", running: "Buscando…", done: "Lista", error: "Error" };
 
 /** Arranca una búsqueda en el robot de Supabase. Devuelve el error (o null si arrancó). */
 export async function kickSearch(id: string): Promise<string | null> {

@@ -26,7 +26,7 @@ export default function SearchPage() {
     // Cuánto cuesta cada anuncio que trae Apify y cuánto se usó este mes
     Promise.all([supabase.from("settings").select("key, value"), supabase.from("apify_usage_month").select("ads_this_month").single()]).then(([st, us]) => {
       const m = new Map((st.data ?? []).map((r) => [r.key, r.value]));
-      setCost({ price: Number(m.get("apify_price_per_1000") ?? 3.4), budget: Number(m.get("monthly_ads_budget") ?? 1400), used: us.data?.ads_this_month ?? 0 });
+      setCost({ price: Number(m.get("apify_price_per_1000") ?? 5.8), budget: Number(m.get("monthly_ads_budget") ?? 800), used: us.data?.ads_this_month ?? 0 });
     });
   }, []);
 
@@ -43,7 +43,7 @@ export default function SearchPage() {
   // Igual que el buscador: trae como mucho ~1,3 veces lo pedido (mínimo 30)
   const willFetch = Math.max(30, Math.round(total * 1.3));
   const overBudget = !!cost && cost.used + willFetch > cost.budget;
-  const usd = (n: number) => `USD ${((n * (cost?.price ?? 3.4)) / 1000).toFixed(2)}`;
+  const usd = (n: number) => `USD ${((n * (cost?.price ?? 5.8)) / 1000).toFixed(2)}`;
   const kw = [...new Set(keywords.split(/[\n,]/).map((s) => s.trim()).filter(Boolean))];
   // Para qué es, en palabras: "Black Friday y Cyber Monday", "Hot Sale"… Vacío o "Always On" = todo el año
   const event = /^\s*(always\s*on|aon|todo el año)?\s*$/i.test(purpose) ? null : purpose.trim();

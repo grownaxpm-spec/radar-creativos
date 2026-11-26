@@ -63,15 +63,28 @@ async function settings() {
   const m = new Map((data ?? []).map((r) => [r.key, r.value]));
   return {
     actor: (m.get("apify_actor") as string) || ACTOR,
-    price: Number(m.get("apify_price_per_1000") ?? 3.4),
-    budget: Number(m.get("monthly_ads_budget") ?? 1400),
+    price: Number(m.get("apify_price_per_1000") ?? 5.8),
+    budget: Number(m.get("monthly_ads_budget") ?? 800),
   };
 }
 
 const setSearch = (id: string, patch: Record<string, unknown>) => db.from("searches").update(patch).eq("id", id);
 
 // ---------- Arrancar ----------
-async function start(s: Search) {
+// Una búsqueda arranca una sola vez: la app y el cron pueden pedirlo al mismo tiempo, y cada arranque se paga.
+async function claimStart(id: string): Promise<boolean> {
+  const { data } = await db
+    .from("searches")
+    .update({ status: "starting", locked_until: new Date(Date.now() + 3 * 60_000).toISOString() })
+    .eq("id", id)
+    .in("status", ["pending", "done", "error"])
+    .select("id")
+    .maybeSingle();
+  return !!data;
+}
+
+async function start(s: Search, claimed = false) {
+  if (!claimed && !(await claimStart(s.id))) return { ok: true, already: true };
   if (!APIFY_TOKEN) {
     await setSearch(s.id, { status: "error", error: "Falta el secreto APIFY_TOKEN en Supabase (Edge Functions → Secrets).", progress: null });
     return { ok: false, error: "Falta APIFY_TOKEN" };
@@ -100,7 +113,13 @@ async function start(s: Search) {
     const { runId, datasetId } = await startRun(
       queries.map((x) => x.url),
       plan.perQuery,
-      { token: APIFY_TOKEN, actor: cfg.actor, webhookUrl: `${SELF_URL}?action=tick&search_id=${s.id}` },
+      {
+        token: APIFY_TOKEN,
+        actor: cfg.actor,
+        webhookUrl: `${SELF_URL}?action=tick&search_id=${s.id}`,
+        maxItems: plan.planned,
+        maxChargeUsd: Math.max(0.1, ((plan.planned * cfg.price) / 1000) * 1.05),
+      },
     );
     await setSearch(s.id, {
       status: "running",
@@ -147,7 +166,7 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
   try {
     if (!APIFY_TOKEN) throw new Error("Falta el secreto APIFY_TOKEN en Supabase (Edge Functions → Secrets).");
     if (!s.apify_run_id || !s.apify_dataset_id) {
-      await start(s);
+      await start(s, true);
       return "waiting";
     }
     const run = await getRun(s.apify_run_id, s.apify_dataset_id, APIFY_TOKEN);
@@ -585,6 +604,8 @@ async function tickAll(t0: number) {
     .lt("last_run_at", weekAgo)
     .limit(5);
   if (e1 || e2) console.error("tickAll", e1?.message, e2?.message);
+  // Si un arranque quedó colgado (se cortó la función), vuelve a la cola
+  await db.from("searches").update({ status: "pending" }).eq("status", "starting").lt("locked_until", new Date().toISOString());
   for (const s of [...(pending ?? []), ...(weekly ?? [])] as Search[]) await start(s);
 
   await videoQueue().catch((e) => console.error("videoQueue", e));
