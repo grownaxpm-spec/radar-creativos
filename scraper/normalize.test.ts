@@ -127,3 +127,13 @@ test("planQueries: reparte entre palabras y países, no todo en la primera palab
   assert.deepEqual(r.queries.map((x) => x.q), ["a", "b", "c", "d", "e", "f", "g"]);
   assert.deepEqual(r.queries.slice(0, 4).map((x) => x.country), ["AR", "ES", "MX", "AR"]);
 });
+
+import { hookKey, isBlockedAdvertiser as blocked } from "./normalize.ts";
+test("fuera marcas gigantes y páginas truchas; misma pieza por gancho", () => {
+  assert.equal(blocked({ page_name: "adidas Originals", link_url: null }), true);
+  assert.equal(blocked({ page_name: "Нυѕh Рυрріеѕ Оυtlеt", link_url: null }), true);
+  assert.equal(blocked({ page_name: "Compañia del Sol", link_url: "https://companiadelsol.com/x" }), false);
+  assert.equal(blocked({ page_name: "Lufit Indumentaria", link_url: null }), false);
+  assert.equal(hookKey("Compañia del Sol", "Le dije a mi novio"), hookKey("Compañia del Sol", "Le dije a mi novio: 'Espérame acá afuera"));
+  assert.equal(hookKey("X", "Hola"), null);
+});

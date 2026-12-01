@@ -9,7 +9,7 @@
 // Secretos que usa (Supabase → Edge Functions → Secrets): APIFY_TOKEN, ANTHROPIC_API_KEY (opcional),
 // APIFY_ACTOR y CLAUDE_MODEL (opcionales). SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los pone Supabase solo.
 import { createClient } from "@supabase/supabase-js";
-import { daysActive, isBlockedAdvertiser, libraryUrl, matchesRubro, normalizeAd, planQueries, queryKey, rubroRoots, winnerScore, type MediaItem, type NormalizedAd } from "./normalize.ts";
+import { daysActive, hookKey, isBlockedAdvertiser, libraryUrl, matchesRubro, normalizeAd, planQueries, queryKey, rubroRoots, winnerScore, type MediaItem, type NormalizedAd } from "./normalize.ts";
 import { getItems, getRun, sourceUrlOf, startRun } from "./apify.ts";
 import { classifyAds, type ClientProfile } from "./classify.ts";
 import { costOf, fetchHttpAds, pickProvider, type Provider } from "./providers.ts";
@@ -402,10 +402,25 @@ async function processChunk(
   };
   // En búsquedas para un evento solo entran los anuncios de venta directa (los demás no se marcan como basura)
   const isSale = (ad: NormalizedAd) => !s.event || tags.get(ad.ad_archive_id)?.direct_sale !== false;
-  const keep = ads.filter(({ ad }) => isRelevant(ad) && isSale(ad));
+  // Misma pieza con otro número o sin texto (mismo gancho de la misma marca), y tope de 3 por marca en cada búsqueda
+  const { data: mine } = await db.from("search_results").select("ads(page_name)").eq("search_id", s.id);
+  const perPage = new Map<string, number>();
+  for (const r of (mine ?? []) as any[]) if (r.ads?.page_name) perPage.set(r.ads.page_name, (perPage.get(r.ads.page_name) ?? 0) + 1);
+  const { data: hooksDb } = pages.length ? await db.from("ads").select("page_name, hook").in("page_name", pages).not("hook", "is", null) : { data: [] as any[] };
+  const seenHooks = new Set((hooksDb ?? []).map((r: any) => hookKey(r.page_name, r.hook)).filter(Boolean));
+  const keep = ads.filter(({ ad }) => {
+    if (!isRelevant(ad) || !isSale(ad)) return false;
+    const hk = hookKey(ad.page_name, tags.get(ad.ad_archive_id)?.hook);
+    if (hk && seenHooks.has(hk)) { no("misma_pieza"); return false; }
+    const n = perPage.get(ad.page_name ?? "") ?? 0;
+    if (ad.page_name && n >= 3) { no("tope_por_marca"); return false; }
+    if (hk) seenHooks.add(hk);
+    if (ad.page_name) perPage.set(ad.page_name, n + 1);
+    return true;
+  });
   const drop = ads.filter(({ ad }) => !isRelevant(ad)).map(({ ad }) => ad.ad_archive_id);
   st.no_relevante_segun_ia = drop.length;
-  st.no_es_venta_directa = ads.length - drop.length - keep.length;
+  st.no_es_venta_directa = ads.filter(({ ad }) => isRelevant(ad) && !isSale(ad)).length;
   if (drop.length) await db.from("ads").update({ relevant: false }).eq("platform", "meta").in("ad_archive_id", drop);
   let saved = 0;
   const queue = [...keep];

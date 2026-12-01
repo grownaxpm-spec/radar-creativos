@@ -195,10 +195,23 @@ export const BLOCKED_ADVERTISERS = [
   "walmart", "ebay", "dhgate", "joom", "banggood", "lightinthebox", "romwe", "zaful", "cider", "halara", "lazada",
   "tiktokshop", "falabella", "dafiti", "netshoes", "zalando", "linio", "ripley", "coppel", "liverpool", "fravega",
   "garbarino", "carrefour", "elcorteingles", "privalia", "aboutyou", "asos", "fashionnova", "patpat", "yesstyle",
+  // Marcas gigantes: no son referencia para una marca chica o mediana
+  "adidas", "nike", "puma", "reebok", "underarmour", "decathlon", "newbalance", "skechers", "converse", "asics",
+  "lululemon", "gymshark", "zara", "mango", "pullandbear", "bershka", "stradivarius", "primark", "uniqlo", "levis",
+  "tommyhilfiger", "calvinklein", "lacoste", "crocs", "timberland", "thenorthface", "columbia", "oysho", "sporting",
+  "dexter", "solodeportes", "moov", "vaypol", "newsport", "stockcenter", "opensports",
 ];
+/** Páginas truchas que imitan marcas con letras de otro alfabeto ("Нυѕh Рυрріеѕ"): no son anunciantes reales. */
+export const isFakePage = (name: string | null) => !!name && /[\u0370-\u03FF\u0400-\u04FF]/.test(name);
+/** Clave para detectar la misma pieza de la misma marca aunque Meta le dé otro número o cambie el texto. */
+export const hookKey = (page: string | null, hook: string | null | undefined) => {
+  const h = (hook ?? "").toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim().slice(0, 18);
+  return h.length >= 12 ? `${(page ?? "").toLowerCase().trim()}|${h}` : null;
+};
 const squash = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
 export function isBlockedAdvertiser(ad: Pick<NormalizedAd, "page_name" | "link_url">, extra: string[] = []): boolean {
   const list = [...BLOCKED_ADVERTISERS, ...extra.map(squash)].filter(Boolean);
+  if (isFakePage(ad.page_name)) return true;
   const page = squash(ad.page_name ?? "");
   let host = "";
   try { host = ad.link_url ? new URL(ad.link_url).hostname.replace(/^www\./, "") : ""; } catch { /* link raro */ }
