@@ -24,6 +24,7 @@ const day = (d: string) => new Date(d).toLocaleDateString("es-AR", { day: "numer
  */
 export default function Quotas({ compact }: { compact?: boolean }) {
   const [rows, setRows] = useState<ProviderQuota[]>([]);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     supabase.from("provider_usage").select("*").order("priority").then(({ data }) => setRows((data ?? []) as ProviderQuota[]));
   }, []);
@@ -32,6 +33,11 @@ export default function Quotas({ compact }: { compact?: boolean }) {
   const next = active.find((q) => q.ads_left >= 30);
   const total = active.reduce((n, q) => n + Number(q.ads_left), 0);
   return (
+    <div className="quotas-wrap">
+      <button type="button" className="quotas-toggle small" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? "Ocultar créditos de scraping" : "Ver créditos de scraping"}
+      </button>
+      {open && (
     <div className={`quotas small${compact ? " compact" : ""}`}>
       <b>Scraping gratis de este mes</b> · quedan unos {total.toLocaleString("es-AR")} anuncios
       {next ? <> · ahora se usa <b>{next.name}</b></> : <> · <span className="warn">no queda cupo en ninguna</span></>}
@@ -55,6 +61,8 @@ export default function Quotas({ compact }: { compact?: boolean }) {
           );
         })}
       </ul>
+    </div>
+      )}
     </div>
   );
 }
