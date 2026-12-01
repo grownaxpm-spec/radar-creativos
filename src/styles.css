@@ -324,3 +324,7 @@ ol.scenes .t { font-family: var(--gx-font-mono); color: var(--gx-blue); font-siz
 .chip-btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
 .chip-btn:hover { border-color: var(--accent); }
 .chip-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+/* Cupo gratis de cada proveedor de scraping */
+.quotas { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0 12px; }
+.quotas ul { margin: 4px 0 0; padding-left: 18px; }

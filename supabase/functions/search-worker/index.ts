@@ -12,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import { daysActive, isBlockedAdvertiser, libraryUrl, matchesRubro, normalizeAd, planQueries, queryKey, rubroRoots, winnerScore, type MediaItem, type NormalizedAd } from "./normalize.ts";
 import { getItems, getRun, sourceUrlOf, startRun } from "./apify.ts";
 import { classifyAds, type ClientProfile } from "./classify.ts";
+import { costOf, fetchHttpAds, pickProvider, type Provider } from "./providers.ts";
 import { draftPedido } from "./pedido.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -55,6 +56,7 @@ type Search = {
   processed: number;
   total_items: number | null;
   total_found: number;
+  provider: string | null;
 };
 
 // Ajustes editables sin desplegar (tabla settings): actor de Apify, precio y tope mensual
@@ -67,6 +69,27 @@ async function settings() {
     budget: Number(m.get("monthly_ads_budget") ?? 800),
   };
 }
+
+// ---------- Proveedores (Apify, APIs por página) ----------
+async function loadProviders(): Promise<{ providers: Provider[]; remaining: Record<string, number> }> {
+  const [{ data: rows }, { data: usage }] = await Promise.all([
+    db.from("scrape_providers").select("*"),
+    db.from("provider_usage").select("key, used, free_per_cycle"),
+  ]);
+  const providers = (rows ?? []).map((r: any) => ({ ...r, free_per_cycle: Number(r.free_per_cycle), min_remaining: Number(r.min_remaining), cost_per_ad: r.cost_per_ad == null ? null : Number(r.cost_per_ad) })) as Provider[];
+  const remaining: Record<string, number> = {};
+  for (const u of usage ?? []) remaining[u.key] = Number(u.free_per_cycle) - Number(u.used);
+  // Apify: el saldo real del ciclo lo dice Apify (incluye corridas que no pasaron por la herramienta)
+  if (APIFY_TOKEN) {
+    const lim = await fetch(`https://api.apify.com/v2/users/me/limits?token=${APIFY_TOKEN}`).then((r) => r.json()).catch(() => null);
+    const max = lim?.data?.limits?.maxMonthlyUsageUsd;
+    const cur = lim?.data?.current?.monthlyUsageUsd;
+    if (typeof max === "number" && typeof cur === "number") remaining.apify = max - cur;
+  }
+  return { providers, remaining };
+}
+
+const UNIT = (p: { unit: string }, n: number) => (p.unit === "usd" ? `USD ${n.toFixed(2)}` : `${Math.floor(n)} consultas`);
 
 const setSearch = (id: string, patch: Record<string, unknown>) => db.from("searches").update(patch).eq("id", id);
 
@@ -85,10 +108,6 @@ async function claimStart(id: string): Promise<boolean> {
 
 async function start(s: Search, claimed = false) {
   if (!claimed && !(await claimStart(s.id))) return { ok: true, already: true };
-  if (!APIFY_TOKEN) {
-    await setSearch(s.id, { status: "error", error: "Falta el secreto APIFY_TOKEN en Supabase (Edge Functions → Secrets).", progress: null });
-    return { ok: false, error: "Falta APIFY_TOKEN" };
-  }
   const base = s.keywords.length ? s.keywords : [s.rubro];
   // Para eventos (Black Friday, Cyber, Hot Sale…) se suma una búsqueda por cada evento nombrado
   const events = (s.event ?? "").split(/\s*(?:,|\/|\+|;|\by\b|\be\b)\s*/i).map((x) => x.trim()).filter((x) => x.length > 2);
@@ -101,41 +120,88 @@ async function start(s: Search, claimed = false) {
     for (const r of prev ?? []) for (const x of (r.queries ?? []) as { q: string; country: string }[]) recent.add(queryKey(x.q, x.country));
     const plan = planQueries({ keywords: base, events, countries: s.countries, total: s.max_total ?? 60, recent });
     const queries = plan.queries.map((x) => ({ ...x, url: libraryUrl(x.q, x.country, s.media_type, s.include_inactive ? "all" : "active") }));
-    // Tope del mes: Apify cobra por anuncio traído
-    const { data: use } = await db.from("apify_usage_month").select("ads_this_month").single();
-    const used = use?.ads_this_month ?? 0;
-    if (used + plan.planned > cfg.budget) {
-      throw new Error(
-        `Esta búsqueda traería unos ${plan.planned} anuncios y este mes ya se usaron ${used} de ${cfg.budget} (≈ USD ${((used * cfg.price) / 1000).toFixed(2)}). ` +
-          "Pedí menos anuncios o subí el tope del mes.",
-      );
+    // Elegir proveedor: el primero (por prioridad) con clave y cupo gratis suficiente para esta búsqueda
+    const { providers, remaining } = await loadProviders();
+    const pick = pickProvider(providers, remaining, (name) => !!Deno.env.get(name), plan.planned);
+    if (!pick.provider) {
+      const detail = pick.checked
+        .map((c) => {
+          const p = providers.find((x) => x.key === c.key)!;
+          return `${p.name}: ${c.reason}${p.enabled ? ` (le queda ${UNIT(p, Math.max(0, c.remaining))})` : ""}`;
+        })
+        .join(" · ");
+      throw new Error(`Ningún proveedor tiene cupo para esta búsqueda (unos ${plan.planned} anuncios). ${detail}`);
     }
-    const { runId, datasetId } = await startRun(
-      queries.map((x) => x.url),
-      plan.perQuery,
-      {
-        token: APIFY_TOKEN,
-        actor: cfg.actor,
-        webhookUrl: `${SELF_URL}?action=tick&search_id=${s.id}`,
-        maxItems: plan.planned,
-        maxChargeUsd: Math.max(0.1, ((plan.planned * cfg.price) / 1000) * 1.05),
-      },
-    );
-    await setSearch(s.id, {
-      status: "running",
-      error: null,
-      apify_run_id: runId,
-      apify_dataset_id: datasetId,
-      queries,
-      max_per_query: plan.perQuery,
-      planned_items: plan.planned,
-      processed: 0,
-      total_items: null,
-      total_found: 0,
-      progress: `Buscando en la Biblioteca de Meta (${queries.length} consultas)…`,
-      progress_pct: 5,
-      locked_until: null,
-    });
+    const prov = pick.provider;
+
+    if (prov.kind === "apify") {
+      const price = (prov.cost_per_ad ?? cfg.price / 1000) * 1000;
+      const { runId, datasetId } = await startRun(
+        queries.map((x) => x.url),
+        plan.perQuery,
+        {
+          token: APIFY_TOKEN!,
+          actor: prov.config.actor || cfg.actor,
+          webhookUrl: `${SELF_URL}?action=tick&search_id=${s.id}`,
+          maxItems: plan.planned,
+          maxChargeUsd: Math.max(0.1, ((plan.planned * price) / 1000) * 1.05),
+        },
+      );
+      await setSearch(s.id, {
+        status: "running",
+        error: null,
+        provider: prov.key,
+        units_used: Number(costOf(prov, plan.planned).toFixed(4)),
+        apify_run_id: runId,
+        apify_dataset_id: datasetId,
+        queries,
+        max_per_query: plan.perQuery,
+        planned_items: plan.planned,
+        processed: 0,
+        total_items: null,
+        total_found: 0,
+        progress: `Buscando en la Biblioteca de Meta con ${prov.name} (${queries.length} consultas)…`,
+        progress_pct: 5,
+        locked_until: null,
+      });
+    } else {
+      // API por página: se trae todo ahora y se guarda; después se procesa en tandas igual que Apify
+      await setSearch(s.id, { provider: prov.key, progress: `Buscando en la Biblioteca de Meta con ${prov.name}…`, progress_pct: 5 });
+      const key = Deno.env.get(prov.secret_name)!;
+      const deadline = Date.now() + 100_000;
+      const all: Record<string, any>[] = [];
+      let calls = 0;
+      const errors: string[] = [];
+      for (const x of queries) {
+        if (all.length >= plan.planned || Date.now() > deadline) break;
+        const r = await fetchHttpAds(prov.config, key, { q: x.q, country: x.country, media: s.media_type }, plan.perQuery, { deadline });
+        calls += r.calls;
+        if (r.error) errors.push(r.error);
+        // Para saber de qué consulta y país vino cada anuncio
+        for (const ad of r.ads) all.push({ ...ad, inputUrl: x.url });
+      }
+      if (all.length === 0) throw new Error(`${prov.name} no trajo anuncios${errors.length ? ` (${errors[0]})` : ""}.`);
+      const rows = all.map((raw, idx) => ({ search_id: s.id, idx, raw }));
+      await db.from("search_items").delete().eq("search_id", s.id);
+      for (let i = 0; i < rows.length; i += 200) await db.from("search_items").insert(rows.slice(i, i + 200));
+      await setSearch(s.id, {
+        status: "running",
+        error: null,
+        provider: prov.key,
+        units_used: calls,
+        apify_run_id: null,
+        apify_dataset_id: null,
+        queries,
+        max_per_query: plan.perQuery,
+        planned_items: plan.planned,
+        processed: 0,
+        total_items: all.length,
+        total_found: 0,
+        progress: `Procesando ${all.length} anuncios…`,
+        progress_pct: 50,
+        locked_until: null,
+      });
+    }
     return { ok: true };
   } catch (err) {
     const msg = (err as Error).message;
@@ -164,12 +230,14 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
   const s = await claim(id);
   if (!s) return "busy";
   try {
-    if (!APIFY_TOKEN) throw new Error("Falta el secreto APIFY_TOKEN en Supabase (Edge Functions → Secrets).");
-    if (!s.apify_run_id || !s.apify_dataset_id) {
+    const viaApify = !s.provider || s.provider === "apify";
+    if (viaApify && (!s.apify_run_id || !s.apify_dataset_id)) {
       await start(s, true);
       return "waiting";
     }
-    const run = await getRun(s.apify_run_id, s.apify_dataset_id, APIFY_TOKEN);
+    const run = viaApify
+      ? await getRun(s.apify_run_id!, s.apify_dataset_id!, APIFY_TOKEN!)
+      : { status: "SUCCEEDED", itemCount: s.total_items ?? 0 };
     const finished = ["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"].includes(run.status);
     if (!finished) {
       const expected = Math.max(1, (s.queries?.length ?? 1) * s.max_per_query);
@@ -198,7 +266,9 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
     if (processed === 0) await setSearch(s.id, { progress: `Procesando ${total} anuncios…`, progress_pct: 50, total_items: total });
     // Una tanda por invocación: si queda más, sigue en otra (cada una tiene su propio límite de memoria y tiempo)
     if (processed < total) {
-      const items = await getItems(s.apify_dataset_id, APIFY_TOKEN, processed, CHUNK);
+      const items = viaApify
+        ? await getItems(s.apify_dataset_id!, APIFY_TOKEN!, processed, CHUNK)
+        : ((await db.from("search_items").select("raw").eq("search_id", s.id).gte("idx", processed).order("idx").limit(CHUNK)).data ?? []).map((r: any) => r.raw);
       if (items.length === 0) processed = total;
       else {
         found += await processChunk(s, items, { client, byUrl, startUrls });
@@ -214,6 +284,11 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
     }
 
     if (processed >= total) {
+      // Lo que costó de verdad (Apify cobra por anuncio traído) y limpiar los crudos guardados
+      if (viaApify) {
+        const cfg = await settings();
+        await setSearch(s.id, { units_used: Number(((total * cfg.price) / 1000).toFixed(4)) });
+      } else await db.from("search_items").delete().eq("search_id", s.id);
       await setSearch(s.id, {
         status: "done",
         progress: null,
