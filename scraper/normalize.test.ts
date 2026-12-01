@@ -120,3 +120,10 @@ test("planQueries: deja para el final lo que se buscó hace poco", () => {
   const r = planQueries({ keywords: ["a", "b", "c", "d"], events: [], countries: ["AR"], total: 20, recent });
   assert.deepEqual(r.queries.map((x) => x.q), ["c", "d", "a"]);
 });
+
+test("planQueries: reparte entre palabras y países, no todo en la primera palabra", () => {
+  const r = planQueries({ keywords: ["a", "b", "c", "d", "e", "f", "g", "h"], events: [], countries: ["AR", "ES", "MX"], total: 60 });
+  assert.equal(r.queries.length, 7);
+  assert.deepEqual(r.queries.map((x) => x.q), ["a", "b", "c", "d", "e", "f", "g"]);
+  assert.deepEqual(r.queries.slice(0, 4).map((x) => x.country), ["AR", "ES", "MX", "AR"]);
+});

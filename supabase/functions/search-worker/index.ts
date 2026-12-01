@@ -57,6 +57,7 @@ type Search = {
   total_items: number | null;
   total_found: number;
   provider: string | null;
+  stats: Record<string, number> | null;
 };
 
 // Ajustes editables sin desplegar (tabla settings): actor de Apify, precio y tope mensual
@@ -160,6 +161,7 @@ async function start(s: Search, claimed = false) {
         processed: 0,
         total_items: null,
         total_found: 0,
+        stats: null,
         progress: `Buscando en la Biblioteca de Meta con ${prov.name} (${queries.length} consultas)…`,
         progress_pct: 5,
         locked_until: null,
@@ -201,6 +203,7 @@ async function start(s: Search, claimed = false) {
         processed: 0,
         total_items: all.length,
         total_found: 0,
+        stats: null,
         progress: `Procesando ${all.length} anuncios…`,
         progress_pct: 50,
         locked_until: null,
@@ -324,21 +327,31 @@ async function processChunk(
   ctx: { client: ClientProfile | null; byUrl: Map<string, { q: string; country: string }>; startUrls: string[] },
 ): Promise<number> {
   const ads: { ad: NormalizedAd; query: string }[] = [];
+  // Por qué se descartó cada anuncio: queda en searches.stats para poder explicar un resultado pobre
+  const st: Record<string, number> = {};
+  const no = (k: string) => { st[k] = (st[k] ?? 0) + 1; };
+  const flush = async () => {
+    const { data } = await db.from("searches").select("stats").eq("id", s.id).maybeSingle();
+    const all: Record<string, number> = { ...(data?.stats ?? {}) };
+    for (const [k, v] of Object.entries(st)) all[k] = (all[k] ?? 0) + v;
+    await db.from("searches").update({ stats: all }).eq("id", s.id);
+  };
+  st.traidos = items.length;
   for (const it of items) {
     const srcUrl = sourceUrlOf(it, ctx.startUrls);
     const src = srcUrl ? ctx.byUrl.get(srcUrl) : undefined;
     const country = src?.country ?? (s.countries.length === 1 ? s.countries[0] : undefined);
     const ad = normalizeAd(it, country);
-    if (!ad || ad.media.length === 0) continue;
+    if (!ad || ad.media.length === 0) { no("sin_archivo"); continue; }
     // Anuncios de catálogo (productos dinámicos): no sirven de referencia
-    if (ad.is_catalog) continue;
-    if (s.media_type === "video" && ad.format !== "video") continue;
-    if (s.media_type === "image" && ad.format === "video") continue;
-    if (ads.some((x) => x.ad.ad_archive_id === ad.ad_archive_id)) continue;
+    if (ad.is_catalog) { no("catalogo"); continue; }
+    if (s.media_type === "video" && ad.format !== "video") { no("otro_formato"); continue; }
+    if (s.media_type === "image" && ad.format === "video") { no("otro_formato"); continue; }
+    if (ads.some((x) => x.ad.ad_archive_id === ad.ad_archive_id)) { no("repetido"); continue; }
     // Los anuncios del propio cliente no sirven como referencia de competencia
-    if (ctx.client && isBlockedAdvertiser(ad, [ctx.client.name])) continue;
+    if (ctx.client && isBlockedAdvertiser(ad, [ctx.client.name])) { no("del_cliente"); continue; }
     // Marketplaces (Shein, Temu, Mercado Libre…) no son marcas del rubro
-    if (isBlockedAdvertiser(ad)) continue;
+    if (isBlockedAdvertiser(ad)) { no("marketplace"); continue; }
     ads.push({ ad, query: src ? `${src.q} (${src.country})` : "búsqueda" });
   }
 
@@ -359,9 +372,10 @@ async function processChunk(
     if (k) seenKeys.add(k);
     return true;
   });
+  st.ya_en_biblioteca = ads.length - fresh.length;
   ads.length = 0;
   ads.push(...fresh);
-  if (ads.length === 0) return 0;
+  if (ads.length === 0) { await flush(); return 0; }
 
   const tags = await classifyAds(
     s.rubro,
@@ -390,6 +404,8 @@ async function processChunk(
   const isSale = (ad: NormalizedAd) => !s.event || tags.get(ad.ad_archive_id)?.direct_sale !== false;
   const keep = ads.filter(({ ad }) => isRelevant(ad) && isSale(ad));
   const drop = ads.filter(({ ad }) => !isRelevant(ad)).map(({ ad }) => ad.ad_archive_id);
+  st.no_relevante_segun_ia = drop.length;
+  st.no_es_venta_directa = ads.length - drop.length - keep.length;
   if (drop.length) await db.from("ads").update({ relevant: false }).eq("platform", "meta").in("ad_archive_id", drop);
   let saved = 0;
   const queue = [...keep];
@@ -398,6 +414,8 @@ async function processChunk(
       for (let x = queue.shift(); x; x = queue.shift()) if (await saveAd(s.id, x.ad, x.query, tags.get(x.ad.ad_archive_id))) saved++;
     }),
   );
+  st.guardados = saved;
+  await flush();
   return saved;
 }
 

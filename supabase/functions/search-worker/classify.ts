@@ -129,7 +129,7 @@ function system(rubro: string, client: ClientProfile | null, event?: string | nu
         "Sé estricto con direct_sale.\n"
       : "") +
     (brief
-      ? `LO QUE PIDIÓ EL EQUIPO, CON SUS PALABRAS: "${brief.replace(/"/g, "'")}". Tomalo como criterio principal: relevant=false si el anuncio no sirve para eso, y subí el ai_score de los que encajan justo.\n`
+      ? `LO QUE PIDIÓ EL EQUIPO, CON SUS PALABRAS: "${brief.replace(/"/g, "'")}". Es una PREFERENCIA para puntuar, no un filtro: subí el ai_score de los que encajan justo y bajalo en los que no. relevant=false SOLO si el anuncio no es del rubro del cliente o es algo que el pedido dice expresamente evitar; un anuncio del rubro que no cumple el estilo ideal igual es relevant=true.\n`
       : "") +
     "- hook: el gancho de los primeros segundos o la primera línea, escrito tal cual o descripto en pocas palabras (qué se ve/dice para frenar el scroll).\n" +
     "- hook_type y angle: elegí de las listas.\n" +

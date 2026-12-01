@@ -236,7 +236,9 @@ export function planQueries(opts: { keywords: string[]; events: string[]; countr
   const base = opts.keywords.length ? opts.keywords : [""];
   const pairs: { q: string; country: string }[] = [];
   for (const ev of opts.events) for (const country of opts.countries) pairs.push({ q: `${ev} ${base[0]}`.trim(), country });
-  for (const q of base) for (const country of opts.countries) if (q) pairs.push({ q, country });
+  // Una palabra distinta por consulta, rotando los países: así no se gasta todo en la primera palabra × todos los países
+  const nc = opts.countries.length;
+  for (let r = 0; r < nc; r++) base.forEach((q, i) => q && pairs.push({ q, country: opts.countries[(i + r) % nc] }));
   const seen = new Set<string>();
   const unique = pairs.filter((p) => {
     const k = queryKey(p.q, p.country);
