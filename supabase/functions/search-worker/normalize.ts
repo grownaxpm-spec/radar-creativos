@@ -63,10 +63,18 @@ function cleanTemplate(s: string | null): string | null {
 function mediaFrom(src: Raw): MediaItem[] {
   const out: MediaItem[] = [];
   for (const v of pick(src, "videos") ?? []) {
-    const url = pick(v, "videoHdUrl", "video_hd_url", "videoSdUrl", "video_sd_url");
+    // Algunas APIs devuelven solo la lista de links
+    const url = typeof v === "string" ? v : pick(v, "videoHdUrl", "video_hd_url", "videoSdUrl", "video_sd_url");
     if (url) out.push({ type: "video", url, thumb: pick(v, "videoPreviewImageUrl", "video_preview_image_url") ?? null });
   }
+  const hasVideo = out.length > 0;
   for (const i of pick(src, "images") ?? []) {
+    if (typeof i === "string") {
+      // Con video, la primera imagen suelta es su portada
+      if (hasVideo && !out[0].thumb) out[0].thumb = i;
+      else if (!hasVideo) out.push({ type: "image", url: i });
+      continue;
+    }
     const url = pick(i, "originalImageUrl", "original_image_url", "resizedImageUrl", "resized_image_url");
     if (url) out.push({ type: "image", url });
   }
@@ -96,11 +104,11 @@ export function normalizeAd(raw: Raw, country?: string): NormalizedAd | null {
   else if (display === "VIDEO" || media.some((m) => m.type === "video")) format = "video";
   else format = "image";
 
-  const rawBody = text(pick(snap, "body")) ?? text(cards[0]?.body) ?? null;
+  const rawBody = text(pick(snap, "body", "body_text")) ?? text(cards[0]?.body) ?? null;
   const body = cleanTemplate(rawBody);
   const templated = [rawBody, text(pick(snap, "title")), ...cards.map((c) => text(c?.title) ?? text(c?.body))].some((t) => !!t && /\{\{\s*product\./i.test(t));
   const is_catalog = display === "DPA" || templated;
-  const platforms = (pick(raw, "publisherPlatform", "publisher_platform", "publisherPlatforms") ?? []) as string[];
+  const platforms = (pick(raw, "publisherPlatform", "publisher_platform", "publisherPlatforms", "publisher_platforms") ?? []) as string[];
 
   return {
     platform: "meta",

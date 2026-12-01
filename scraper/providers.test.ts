@@ -72,3 +72,17 @@ test("junta los anuncios cuando vienen en grupos de a uno", () => {
   const json = { data: { results: [[{ ad_archive_id: "1" }], [{ ad_archive_id: "2" }, { ad_archive_id: "3" }]], end_cursor: "x" } };
   assert.equal(findAds(json).length, 3);
 });
+
+test("entiende el formato plano (links sueltos) de Parse", async () => {
+  const { normalizeAd } = await import("./normalize.ts");
+  const ad = normalizeAd({
+    ad_archive_id: "7", page_name: "Marca", body_text: "Hola", title: "Marca", display_format: "VIDEO", start_date: 1792047600,
+    images: ["https://x.test/p.jpg"], videos: ["https://x.test/v.mp4"], publisher_platforms: ["FACEBOOK"],
+  }, "AR")!;
+  assert.equal(ad.body, "Hola");
+  assert.deepEqual(ad.media, [{ type: "video", url: "https://x.test/v.mp4", thumb: "https://x.test/p.jpg" }]);
+  assert.equal(ad.format, "video");
+  assert.equal(ad.is_catalog, false);
+  const img = normalizeAd({ ad_archive_id: "8", display_format: "IMAGE", images: ["https://x.test/a.jpg"], videos: [] })!;
+  assert.deepEqual(img.media, [{ type: "image", url: "https://x.test/a.jpg" }]);
+});
