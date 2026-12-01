@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase, type Client } from "../lib.ts";
+import Quotas from "./Quotas.tsx";
 
 /** Inicio: un cuadrito por cliente. Al tocarlo se entra a su sección. */
 export default function Home() {
@@ -24,6 +25,7 @@ export default function Home() {
           <b>+ Nuevo cliente</b>
         </Link>
       </div>
+      <Quotas />
     </section>
   );
 }

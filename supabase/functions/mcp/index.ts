@@ -77,6 +77,51 @@ async function findPedido(idOrSlug: string) {
   return data;
 }
 
+// Cupo gratis de cada herramienta de scraping en su ciclo del mes, y cuál se usaría ahora para `anuncios`
+async function scrapeQuotas(anuncios = 60) {
+  const [{ data: rows }, { data: provs }] = await Promise.all([
+    db.from("provider_usage").select("*").order("priority"),
+    db.from("scrape_providers").select("key, secret_name, cost_per_ad"),
+  ]);
+  const secret = new Map((provs ?? []).map((p: any) => [p.key, p.secret_name]));
+  const cost = new Map((provs ?? []).map((p: any) => [p.key, p.cost_per_ad]));
+  // Apify: el saldo real lo dice Apify
+  let apifyLeft: number | null = null;
+  const tok = Deno.env.get("APIFY_TOKEN");
+  if (tok) {
+    const lim = await fetch(`https://api.apify.com/v2/users/me/limits?token=${tok}`).then((r) => r.json()).catch(() => null);
+    const max = lim?.data?.limits?.maxMonthlyUsageUsd, cur = lim?.data?.current?.monthlyUsageUsd;
+    if (typeof max === "number" && typeof cur === "number") apifyLeft = Math.max(0, max - cur);
+  }
+  const need = Math.max(30, Math.round(anuncios * 1.3));
+  const herramientas = (rows ?? []).map((q: any) => {
+    const queda = q.key === "apify" && apifyLeft != null ? apifyLeft : Number(q.remaining);
+    const anuncios_que_quedan =
+      q.key === "apify" && apifyLeft != null
+        ? Math.floor(Math.max(0, apifyLeft - Number(q.min_remaining)) / (Number(cost.get(q.key)) || 0.0058))
+        : Number(q.ads_left);
+    const activa = !!q.enabled && !!Deno.env.get(secret.get(q.key) ?? "");
+    return {
+      herramienta: q.name,
+      activa,
+      queda: q.unit === "usd" ? `USD ${queda.toFixed(2)} de ${Number(q.free_per_cycle).toFixed(2)}` : `${Math.floor(queda)} de ${Math.floor(Number(q.free_per_cycle))} consultas`,
+      anuncios_que_quedan: activa ? anuncios_que_quedan : 0,
+      se_renueva: String(q.renews_at).slice(0, 10),
+      nota: activa ? undefined : q.enabled ? "falta cargar la clave" : "todavía no está activa",
+    };
+  });
+  const elegida = herramientas.find((h) => h.activa && h.anuncios_que_quedan >= need);
+  return {
+    se_va_a_usar: elegida?.herramienta ?? null,
+    aviso: elegida
+      ? `Esta búsqueda (unos ${need} anuncios como mucho) sale gratis con ${elegida.herramienta}; le quedan unos ${elegida.anuncios_que_quedan} anuncios este mes.`
+      : `Ninguna herramienta tiene cupo gratis para unos ${need} anuncios. Pedí menos o esperá a que se renueve.`,
+    total_anuncios_gratis_que_quedan: herramientas.reduce((n, h) => n + h.anuncios_que_quedan, 0),
+    herramientas,
+    ver_en_la_app: `${APP_URL}/`,
+  };
+}
+
 async function notCatalog(adId?: string) {
   if (!adId) return;
   const { data } = await db.from("ads").select("relevant").eq("id", adId).maybeSingle();
@@ -346,8 +391,13 @@ const TOOLS: Tool[] = [
         .single();
       if (error) throw error;
       // El robot toma las pendientes; lo empujamos para que arranque ya
+      const scraping = await scrapeQuotas(total);
       kick();
-      return { busqueda_id: s.id, estado: "en marcha", evento: s.event, total: s.max_total, palabras_clave: s.keywords, paises: s.countries, ver_avance: `${APP_URL}/clientes/${client.id}?tab=busquedas` };
+      return {
+        busqueda_id: s.id, estado: scraping.se_va_a_usar ? "en marcha" : "en cola, pero sin cupo gratis: va a quedar en error", evento: s.event, total: s.max_total,
+        palabras_clave: s.keywords, paises: s.countries, scraping: { se_usa: scraping.se_va_a_usar, aviso: scraping.aviso, total_anuncios_gratis_que_quedan: scraping.total_anuncios_gratis_que_quedan },
+        ver_avance: `${APP_URL}/clientes/${client.id}?tab=busquedas`,
+      };
     },
   },
   {
@@ -357,7 +407,7 @@ const TOOLS: Tool[] = [
     run: async (a) => {
       const { data } = await db
         .from("searches")
-        .select("id, status, progress, progress_pct, total_found, error, countries, event, created_at, clients(name)")
+        .select("id, status, progress, progress_pct, total_found, total_items, provider, units_used, error, countries, event, created_at, clients(name)")
         .order("created_at", { ascending: false })
         .limit(Math.min(Number(a.limite) || 5, 20));
       return data;
@@ -610,11 +660,19 @@ const TOOLS: Tool[] = [
   },
   // ---------- Búsquedas ----------
   {
+    name: "cupos_scraping",
+    description:
+      "Muestra cuánto cupo gratis le queda este mes a cada herramienta de scraping (Apify, Social APIs, Parse…), cuántos anuncios se pueden traer todavía, cuándo se renueva cada una y cuál se usaría ahora. Usalo cuando pregunten por créditos, límites o costos de las búsquedas.",
+    inputSchema: { type: "object", properties: { anuncios: num("Tamaño de la búsqueda que se quiere hacer (por defecto 60)") } },
+    run: async (a) => scrapeQuotas(Number(a.anuncios) || 60),
+  },
+  {
     name: "preparar_busqueda",
     description:
       "Paso 1 para lanzar una búsqueda: devuelve el perfil del cliente y los valores por defecto. " +
       "Charlalo como una persona: en UN solo mensaje preguntale qué quiere encontrar y para qué (puede nombrar uno o varios eventos con sus palabras, ej. 'Black Friday y Cyber'), " +
       "y proponé vos países, cantidad, formato y palabras clave por defecto para que solo corrija lo que quiera. No lo hagas elegir de una lista. " +
+      "En ese mismo mensaje contale, en una línea, con qué herramienta de scraping va a salir y cuánto cupo gratis queda este mes (campo 'scraping'). La herramienta se elige sola según el cupo. " +
       "Con su respuesta armá evento (sus palabras), que_buscas (lo que contó) y todas las palabras clave que surjan, sin límite, y llamá a empezar_busqueda con confirmado=true.",
     inputSchema: { type: "object", properties: { cliente: str("Nombre del cliente") }, required: ["cliente"] },
     run: async (a) => {
@@ -622,17 +680,12 @@ const TOOLS: Tool[] = [
       return {
         cliente: client.name,
         rubro: client.rubro,
-        consumo_del_mes: await (async () => {
-          const { data: u } = await db.from("apify_usage_month").select("ads_this_month").single();
-          const { data: st } = await db.from("settings").select("key, value");
-          const m = new Map((st ?? []).map((r) => [r.key, r.value]));
-          return { anuncios_usados: u?.ads_this_month ?? 0, tope: Number(m.get("monthly_ads_budget") ?? 800), usd_cada_1000: Number(m.get("apify_price_per_1000") ?? 5.8) };
-        })(),
+        scraping: await scrapeQuotas(60),
         preguntas: [
           { campo: "evento", pregunta: "¿Para qué es? (con sus palabras; puede ser más de un evento o Always On)", ejemplos: EVENTS, nota: "Con evento solo entran anuncios de venta directa" },
           { campo: "que_buscas", pregunta: "¿Qué tipo de anuncios querés encontrar? (oferta, formato, estilo, qué evitar)" },
           { campo: "paises", pregunta: "¿De qué países traemos contenido?", por_defecto: ["AR", "ES", "MX", "US", "CO", "CL"], otros: ["UY", "PY", "BO", "PE", "EC", "BR"] },
-          { campo: "total", pregunta: "¿Cuántos anuncios en total (aprox.)?", por_defecto: 60, nota: "Se paga cada anuncio que trae Apify (unos USD 5,80 cada 1000 con el actor actual)" },
+          { campo: "total", pregunta: "¿Cuántos anuncios en total (aprox.)?", por_defecto: 60, nota: "Sale del cupo gratis del mes de las herramientas de scraping (ver 'scraping'). No pidas de más" },
           { campo: "tipo_medio", pregunta: "¿Video, imagen o ambos?", por_defecto: "ambos" },
           { campo: "palabras_clave", pregunta: "¿Sumamos o sacamos palabras clave?", por_defecto: [...(client.keywords ?? []), ...(client.competitors ?? [])] },
           { campo: "semanal", pregunta: "¿La repetimos cada semana?", por_defecto: false },
@@ -941,11 +994,12 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const SERVER_INFO = { name: "pedido-de-creativos", title: "Pedido de Creativos (Grownax)", version: "2.4.0" };
+const SERVER_INFO = { name: "pedido-de-creativos", title: "Pedido de Creativos (Grownax)", version: "2.5.0" };
 const INSTRUCTIONS =
   "Herramienta de la agencia para encontrar referencias de anuncios de la competencia y armar pedidos de creativos. " +
   "Podés hacer todo lo que hace la herramienta: buscar, ver y filtrar anuncios, favoritos, descartes, grupos, clientes y pedidos (crear, editar piezas, regenerar, borrar). " +
   "Para lanzar una búsqueda: primero preparar_busqueda y charlalo en UN solo mensaje (qué quiere encontrar y para qué, con sus palabras; proponé vos el resto). Con su respuesta, empezar_busqueda con confirmado=true, evento en sus palabras (puede ser más de uno), que_buscas y todas las palabras clave que surjan. " +
+  "Las búsquedas salen por herramientas de scraping con cupo gratis mensual; se elige sola la que tenga cupo. Siempre avisale al usuario cuál se usa y cuánto queda (cupos_scraping, o el campo 'scraping' de preparar_busqueda y empezar_busqueda). " +
   "Los anuncios de catálogo (product_set o {{product.name}}) nunca van en un pedido. " +
   "Si el usuario nombra un grupo, usá listar_grupos / ver_grupo y crear_pedido con grupo: esas referencias las eligió una persona, no las cambies. " +
   "Flujo típico: listar_clientes → buscar_en_biblioteca (o empezar_busqueda si faltan referencias) → crear_pedido con los ids elegidos como referencia y los mejores hooks en hook_ids → ver_pedido. " +

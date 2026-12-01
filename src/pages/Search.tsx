@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { kickSearch } from "./SearchList.tsx";
+import Quotas from "./Quotas.tsx";
 import { COUNTRIES, DEFAULT_COUNTRIES, EVENTS, supabase, type Client } from "../lib.ts";
 
-
-type ProviderQuota = { key: string; name: string; enabled: boolean; unit: "usd" | "calls"; free_per_cycle: number; used: number; renews_at: string; priority: number };
 
 export default function SearchPage() {
   const [clients, setClients] = useState<Client[]>([]);
@@ -18,15 +17,12 @@ export default function SearchPage() {
   const [countries, setCountries] = useState<string[]>(DEFAULT_COUNTRIES);
   const [media, setMedia] = useState("all");
   const [total, setTotal] = useState(60);
-  const [quotas, setQuotas] = useState<ProviderQuota[]>([]);
   const [recurring, setRecurring] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.from("clients").select("*").order("name").then(({ data }) => setClients(data ?? []));
-    // Cupo gratis de cada proveedor en su ciclo: la herramienta usa sola el primero que tenga cupo
-    supabase.from("provider_usage").select("*").order("priority").then(({ data }) => setQuotas((data ?? []) as ProviderQuota[]));
   }, []);
 
   // Al elegir un cliente, se completa con su perfil (rubro, palabras clave y competidores)
@@ -41,9 +37,6 @@ export default function SearchPage() {
   // Palabras clave sin límite: una por línea o separadas por coma
   // Igual que el buscador: trae como mucho ~1,3 veces lo pedido (mínimo 30)
   const willFetch = Math.max(30, Math.round(total * 1.3));
-  const left = (q: ProviderQuota) => Math.max(0, Number(q.free_per_cycle) - Number(q.used));
-  const fmt = (q: ProviderQuota, n: number) => (q.unit === "usd" ? `USD ${n.toFixed(2)}` : `${Math.floor(n)} consultas`);
-  const renews = (d: string) => new Date(d).toLocaleDateString("es-AR", { day: "numeric", month: "short" });
   const kw = [...new Set(keywords.split(/[\n,]/).map((s) => s.trim()).filter(Boolean))];
   // Para qué es, en palabras: "Black Friday y Cyber Monday", "Hot Sale"… Vacío o "Always On" = todo el año
   const event = /^\s*(always\s*on|aon|todo el año)?\s*$/i.test(purpose) ? null : purpose.trim();
@@ -170,18 +163,7 @@ export default function SearchPage() {
         <p className="small muted">
           Va a traer como mucho unos {willFetch} anuncios. No repite consultas de las últimas 2 semanas (traerían anuncios que ya tenés).
         </p>
-        {quotas.length > 0 && (
-          <div className="quotas small">
-            <b>Cupo gratis de este mes</b> · se usa solo el primero que tenga cupo
-            <ul>
-              {quotas.map((q) => (
-                <li key={q.key} className={q.enabled ? "" : "muted"}>
-                  {q.name}: {q.enabled ? <>le quedan {fmt(q, left(q))} de {fmt(q, Number(q.free_per_cycle))}, se renueva el {renews(q.renews_at)}</> : "todavía no está activo"}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <Quotas compact />
         <button type="submit" disabled={busy || countries.length === 0}>
           {busy ? "Arrancando…" : "Empezar búsqueda"}
         </button>
