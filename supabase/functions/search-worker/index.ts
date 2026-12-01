@@ -286,8 +286,8 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
     if (processed >= total) {
       // Lo que costó de verdad (Apify cobra por anuncio traído) y limpiar los crudos guardados
       if (viaApify) {
-        const cfg = await settings();
-        await setSearch(s.id, { units_used: Number(((total * cfg.price) / 1000).toFixed(4)) });
+        const { data: ap } = await db.from("scrape_providers").select("cost_per_ad").eq("key", "apify").maybeSingle();
+        await setSearch(s.id, { units_used: Number((total * Number(ap?.cost_per_ad ?? 0.0058)).toFixed(4)) });
       } else await db.from("search_items").delete().eq("search_id", s.id);
       await setSearch(s.id, {
         status: "done",
