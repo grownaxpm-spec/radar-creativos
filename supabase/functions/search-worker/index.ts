@@ -180,7 +180,11 @@ async function start(s: Search, claimed = false) {
         // Para saber de qué consulta y país vino cada anuncio
         for (const ad of r.ads) all.push({ ...ad, inputUrl: x.url });
       }
-      if (all.length === 0) throw new Error(`${prov.name} no trajo anuncios${errors.length ? ` (${errors[0]})` : ""}.`);
+      if (all.length === 0) {
+        // Las consultas hechas se gastaron igual
+        await setSearch(s.id, { units_used: calls });
+        throw new Error(`${prov.name} no trajo anuncios${errors.length ? ` (${errors[0]})` : ""}.`);
+      }
       const rows = all.map((raw, idx) => ({ search_id: s.id, idx, raw }));
       await db.from("search_items").delete().eq("search_id", s.id);
       for (let i = 0; i < rows.length; i += 200) await db.from("search_items").insert(rows.slice(i, i + 200));

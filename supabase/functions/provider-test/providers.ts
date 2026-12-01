@@ -79,7 +79,8 @@ export function findAds(json: unknown): Record<string, any>[] {
   const walk = (v: unknown, depth: number) => {
     if (depth > 6 || !v || typeof v !== "object") return;
     if (Array.isArray(v)) {
-      const ads = v.filter(isAd);
+      // Lista de anuncios, o lista de grupos de anuncios ([[a], [b, c], ...]): se juntan todos
+      const ads = v.flatMap((x) => (Array.isArray(x) ? x.filter(isAd) : isAd(x) ? [x] : []));
       if (ads.length > best.length) best = ads;
       // A veces vienen agrupados: [[anuncio, anuncio], ...]
       for (const x of v.slice(0, 50)) walk(x, depth + 1);
@@ -111,6 +112,20 @@ export function findCursor(json: unknown): string | null {
   return found;
 }
 
+/**
+ * Deja solo la clave: si en el secreto pegaron el ejemplo entero (curl ... -H "x-api-token: CLAVE"),
+ * saca la clave de ahí; si no, le quita espacios y comillas.
+ */
+export function cleanKey(raw: string, header?: string): string {
+  const v = raw.trim();
+  if (!/\s/.test(v)) return v.replace(/^["']|["']$/g, "");
+  const esc = (header ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const byHeader = header ? v.match(new RegExp(`${esc}\\s*[:=]\\s*(?:Bearer\\s+)?([A-Za-z0-9._~+/=-]{12,})`, "i")) : null;
+  if (byHeader) return byHeader[1];
+  const tokens = v.match(/[A-Za-z0-9_~-]{20,}/g) ?? [];
+  return tokens.sort((x, y) => y.length - x.length)[0] ?? v;
+}
+
 function fill(template: string, vars: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 }
@@ -124,6 +139,7 @@ export async function fetchHttpAds(
   opts: { maxCalls?: number; deadline?: number; fetchFn?: typeof fetch } = {},
 ): Promise<{ ads: Record<string, any>[]; calls: number; error?: string }> {
   const f = opts.fetchFn ?? fetch;
+  apiKey = cleanKey(apiKey, cfg.auth_header ?? cfg.auth_query);
   const vars = {
     q: query.q,
     country: query.country,

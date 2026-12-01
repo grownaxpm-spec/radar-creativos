@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { costOf, fetchHttpAds, findAds, findCursor, pickProvider, type Provider } from "./providers.ts";
+import { cleanKey, costOf, fetchHttpAds, findAds, findCursor, pickProvider, type Provider } from "./providers.ts";
 
 const apify: Provider = {
   key: "apify", name: "Apify", kind: "apify", priority: 10, enabled: true, secret_name: "APIFY_TOKEN",
@@ -59,4 +59,16 @@ test("pagina hasta juntar los anuncios pedidos", async () => {
   );
   assert.equal(r.ads.length, 25);
   assert.equal(r.calls, 3);
+});
+
+test("saca la clave aunque hayan pegado el ejemplo curl entero", () => {
+  const pasted = 'curl -X GET "https://api.socialapis.io/facebook/pages/details?link=https%3A%2F%2Ffacebook.com%2Fmeta" \\\n  -H "x-api-token: abc123def456abc123def456abc123de"';
+  assert.equal(cleanKey(pasted, "x-api-token"), "abc123def456abc123def456abc123de");
+  assert.equal(cleanKey("  abc123def456  "), "abc123def456");
+  assert.equal(cleanKey('"abc123def456"'), "abc123def456");
+});
+
+test("junta los anuncios cuando vienen en grupos de a uno", () => {
+  const json = { data: { results: [[{ ad_archive_id: "1" }], [{ ad_archive_id: "2" }, { ad_archive_id: "3" }]], end_cursor: "x" } };
+  assert.equal(findAds(json).length, 3);
 });

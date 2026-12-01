@@ -10,7 +10,9 @@ Deno.serve(async (req) => {
   try {
     return await run(req);
   } catch (e) {
-    return Response.json({ crash: String((e as Error)?.stack ?? e).slice(0, 800) });
+    // Nunca devolver claves en un error
+    const msg = String((e as Error)?.stack ?? e).replace(/[A-Za-z0-9_~-]{24,}/g, "[oculto]");
+    return Response.json({ crash: msg.slice(0, 800) });
   }
 });
 
