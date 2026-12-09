@@ -177,15 +177,25 @@ async function start(s: Search, claimed = false) {
       let calls = 0;
       let creditsLeft: number | null = null;
       const errors: string[] = [];
-      for (const x of queries) {
+      // De a 4 consultas a la vez: en fila no entraban todas en el tiempo de una invocación y quedaban marcas sin consultar
+      for (let i = 0; i < queries.length; i += 4) {
         if (all.length >= plan.planned || Date.now() > deadline) break;
-        const r = await fetchHttpAds(prov.config, key, { q: x.q, country: x.country, media: s.media_type }, plan.perQuery, { deadline });
-        calls += r.calls;
-        if (typeof r.creditsLeft === "number") creditsLeft = r.creditsLeft;
-        if (r.error) errors.push(r.error);
-        // Para saber de qué consulta y país vino cada anuncio
-        for (const ad of r.ads) all.push({ ...ad, inputUrl: x.url });
+        const batch = queries.slice(i, i + 4);
+        const rs = await Promise.all(
+          batch.map((x) =>
+            fetchHttpAds(prov.config, key, { q: x.q, country: x.country, media: s.media_type }, plan.perQuery, { deadline })
+              .catch((e) => ({ ads: [], calls: 1, creditsLeft: null, error: String(e?.message ?? e) })),
+          ),
+        );
+        rs.forEach((r, j) => {
+          calls += r.calls;
+          if (typeof r.creditsLeft === "number") creditsLeft = creditsLeft === null ? r.creditsLeft : Math.min(creditsLeft, r.creditsLeft);
+          if (r.error) errors.push(r.error);
+          // Para saber de qué consulta y país vino cada anuncio
+          for (const ad of r.ads) all.push({ ...ad, inputUrl: batch[j].url });
+        });
       }
+      if (errors.length) console.error("busqueda", s.id, prov.key, `${errors.length} consultas con error:`, errors[0]);
       // El saldo real lo dice la API: así el cupo no queda desfasado si la cuenta se usó por fuera
       if (creditsLeft !== null) await db.from("scrape_providers").update({ live_remaining: creditsLeft, live_at: new Date().toISOString() }).eq("key", prov.key);
       if (all.length === 0) {
