@@ -414,7 +414,9 @@ async function processChunk(
   const roots = rubroRoots([s.rubro, ...s.keywords]);
   // Anuncio de una marca competidora que cargó una persona: es referencia válida aunque la IA dude
   const brands = ctx.client?.competitors ?? [];
-  const fromBrand = (ad: NormalizedAd) => brands.some((b) => sameBrand(b, ad.page_name));
+  // Solo si el nombre de la página es exactamente la marca: "Guido Materiales" no es la zapatería "Guido" y lo decide la IA
+  const exact = (x: string | null | undefined) => (x ?? "").toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+  const fromBrand = (ad: NormalizedAd) => brands.some((b) => exact(b).length >= 3 && exact(b) === exact(ad.page_name));
   const isRelevant = (ad: NormalizedAd) => {
     if (fromBrand(ad)) return true;
     const r = tags.get(ad.ad_archive_id)?.relevant;

@@ -121,6 +121,9 @@ function system(rubro: string, client: ClientProfile | null, event?: string | nu
     "y cuántas variaciones tiene (más días y más variaciones = probablemente vende).\n\n" +
     `Para cada anuncio:\n` +
     `- relevant: false si no es del rubro "${rubro}" (apps, series, otros productos, etc.). ` +
+    "Mirá qué producto se vende en el anuncio (texto e imagen): tiene que ser del mismo tipo de producto que vende el cliente. " +
+    "Un rubro vecino no alcanza: si el cliente vende calzado, un anuncio de ropa (pantalones, remeras, camperas de tela) es false, y al revés; lo mismo si el cliente es de hombre y el anuncio es solo de mujer o de niños. " +
+    "Que el anunciante se llame parecido a una marca conocida del rubro tampoco alcanza si vende otra cosa. " +
     "También false si el anunciante es un marketplace o tienda generalista (Shein, Temu, AliExpress, Amazon, Mercado Libre, Dafiti, Falabella, etc.) " +
     "o una tienda multimarca o de dropshipping genérico (tiendas tipo shop sin marca propia, productos importados genéricos, venta por WhatsApp de otras marcas): solo sirven marcas reales del rubro con producto propio.\n" +
     "- direct_sale: true si es un anuncio de venta directa: muestra producto con oferta, descuento, precio, cuotas, envío gratis, urgencia o un llamado claro a comprar. " +
