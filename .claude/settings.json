@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "allow": ["mcp__Supabase_Creativos", "mcp__Pedido_de_Creativos", "mcp__Vercel"]
+  }
+}
