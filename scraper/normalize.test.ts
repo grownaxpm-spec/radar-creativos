@@ -137,3 +137,14 @@ test("fuera marcas gigantes y páginas truchas; misma pieza por gancho", () => {
   assert.equal(hookKey("Compañia del Sol", "Le dije a mi novio"), hookKey("Compañia del Sol", "Le dije a mi novio: 'Espérame acá afuera"));
   assert.equal(hookKey("X", "Hola"), null);
 });
+
+import { sameBrand } from "./normalize.ts";
+test("planQueries: las marcas competidoras van primero, una consulta por marca en el país principal", () => {
+  const r = planQueries({ keywords: ["ropa deportiva mujer", "Touche Sport", "calzas", "jahnisi"], brands: ["Touche Sport", "Jahnisi", "By Cliza"], events: [], countries: ["AR", "ES"], total: 60 });
+  assert.deepEqual(r.queries.slice(0, 2), [{ q: "Touche Sport", country: "AR" }, { q: "Jahnisi", country: "AR" }]);
+  assert.equal(r.queries.filter((x) => /touche|jahnisi/i.test(x.q)).length, 2);
+  assert.equal(r.queries[2].q, "ropa deportiva mujer");
+  assert.equal(sameBrand("Compañía del Sol", "Compañia del Sol"), true);
+  assert.equal(sameBrand("Touche Sport", "Touche Outlet"), false);
+  assert.equal(sameBrand("Touche Sport", "Touche Sport Oficial"), true);
+});

@@ -244,12 +244,18 @@ export function perQueryLimit(total: number, queries: number): number {
  * - Primero las consultas de evento, después las palabras clave repartidas entre países.
  * - Las consultas que ya se hicieron en los últimos días van al final: traerían anuncios repetidos que se pagan y se tiran.
  */
-export function planQueries(opts: { keywords: string[]; events: string[]; countries: string[]; total: number; recent?: Set<string> }) {
+export function planQueries(opts: { keywords: string[]; events: string[]; countries: string[]; total: number; recent?: Set<string>; brands?: string[] }) {
   const target = Math.max(30, Math.round(opts.total * 1.3));
   const maxQueries = Math.max(1, Math.floor(target / 10));
-  const base = opts.keywords.length ? opts.keywords : [""];
+  // Marcas competidoras: se buscan por su nombre, primero y en el país principal. Es lo que más rinde:
+  // casi todo lo que vuelve es de esa marca. Las frases genéricas van después, con lo que quede.
+  const isBrand = (q: string) => (opts.brands ?? []).some((b) => sameBrand(b, q));
+  const brandQs = [...new Set([...(opts.brands ?? []).filter((b) => opts.keywords.some((k) => sameBrand(b, k)))])];
+  const phrases = opts.keywords.filter((k) => !isBrand(k));
+  const base = phrases.length ? phrases : brandQs.length ? [] : [""];
   const pairs: { q: string; country: string }[] = [];
-  for (const ev of opts.events) for (const country of opts.countries) pairs.push({ q: `${ev} ${base[0]}`.trim(), country });
+  for (const b of brandQs) pairs.push({ q: b, country: opts.countries[0] });
+  for (const ev of opts.events) for (const country of opts.countries) pairs.push({ q: `${ev} ${base[0] ?? phrases[0] ?? ""}`.trim(), country });
   // Una palabra distinta por consulta, rotando los países: así no se gasta todo en la primera palabra × todos los países
   const nc = opts.countries.length;
   for (let r = 0; r < nc; r++) base.forEach((q, i) => q && pairs.push({ q, country: opts.countries[(i + r) % nc] }));
@@ -264,5 +270,10 @@ export function planQueries(opts: { keywords: string[]; events: string[]; countr
   const queries = [...fresh, ...old].slice(0, maxQueries);
   const perQuery = Math.max(10, Math.min(100, Math.ceil(target / Math.max(1, queries.length))));
   return { queries, perQuery, planned: perQuery * queries.length, skipped: unique.length - queries.length };
+}
+/** ¿Es la misma marca? Compara sin mayúsculas, acentos ni espacios ("Compañía del Sol" = "companiadelsol"). */
+export function sameBrand(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = squash(a ?? ""), y = squash(b ?? "");
+  return x.length >= 3 && y.length >= 3 && (x === y || (Math.min(x.length, y.length) >= 5 && (x.includes(y) || y.includes(x))));
 }
 export const queryKey = (q: string, country: string) => `${q.trim().toLowerCase()}|${country.toUpperCase()}`;

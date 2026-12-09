@@ -109,7 +109,22 @@ export type Search = {
   created_at: string;
   event: string | null;
   max_total: number | null;
+  stats?: Record<string, number> | null;
 };
+
+const STAT_LABELS: [string, string][] = [
+  ["ya_en_biblioteca", "ya estaban en la biblioteca"], ["catalogo", "de catálogo"], ["sin_archivo", "sin video ni imagen"],
+  ["otro_formato", "de otro formato"], ["marketplace", "de marketplaces o marcas gigantes"], ["del_cliente", "del propio cliente"],
+  ["no_relevante_segun_ia", "de otro rubro"], ["no_es_venta_directa", "no eran venta directa"],
+  ["misma_pieza", "la misma pieza repetida"], ["repetido", "repetidos"], ["tope_por_marca", "pasaban el tope de 3 por marca"],
+];
+/** Qué pasó con lo que trajo una búsqueda: cuántos trajo, cuántos guardó y por qué se descartó el resto. */
+export function searchSummary(st: Record<string, number> | null | undefined): string | null {
+  if (!st || !st.traidos) return null;
+  const why = STAT_LABELS.filter(([k]) => st[k] > 0).sort((a, b) => st[b[0]] - st[a[0]]).map(([k, l]) => `${st[k]} ${l}`);
+  return `Trajo ${st.traidos} y guardó ${st.guardados ?? 0}${st.de_marcas_competidoras ? ` (${st.de_marcas_competidoras} de marcas competidoras)` : ""}.` +
+    (why.length ? ` Descartó: ${why.join(", ")}.` : "");
+}
 
 export type AdGroup = {
   id: string;

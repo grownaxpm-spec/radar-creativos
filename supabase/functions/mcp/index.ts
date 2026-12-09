@@ -233,6 +233,20 @@ async function generatePedido(pedidoId: string) {
   }
 }
 
+const STAT_LABELS: [string, string][] = [
+  ["ya_en_biblioteca", "ya estaban en la biblioteca"], ["catalogo", "de catálogo"], ["sin_archivo", "sin video ni imagen"],
+  ["otro_formato", "de otro formato"], ["marketplace", "de marketplaces o marcas gigantes"], ["del_cliente", "del propio cliente"],
+  ["no_relevante_segun_ia", "de otro rubro según la IA"], ["no_es_venta_directa", "no eran venta directa"],
+  ["misma_pieza", "la misma pieza repetida"], ["repetido", "repetidos"], ["tope_por_marca", "pasaban el tope de 3 por marca"],
+];
+/** Cuenta en una frase qué pasó con lo que trajo una búsqueda. */
+function statsSummary(st: Record<string, number> | null | undefined): string | null {
+  if (!st || !st.traidos) return null;
+  const why = STAT_LABELS.filter(([k]) => st[k] > 0).sort((a, b) => st[b[0]] - st[a[0]]).map(([k, l]) => `${st[k]} ${l}`);
+  return `Trajo ${st.traidos}, guardó ${st.guardados ?? 0}${st.de_marcas_competidoras ? ` (${st.de_marcas_competidoras} de marcas competidoras)` : ""}.` +
+    (why.length ? ` Descartados: ${why.join(", ")}.` : "");
+}
+
 const TOOLS: Tool[] = [
   {
     name: "listar_clientes",
@@ -353,7 +367,8 @@ const TOOLS: Tool[] = [
       type: "object",
       properties: {
         cliente: str("Nombre del cliente"),
-        palabras_clave: arr("Palabras clave o marcas a buscar, sin límite (por defecto las del perfil del cliente). Sumá las que salgan de la charla"),
+        marcas: arr("Marcas competidoras a buscar por nombre (ej. 'Touche Sport'). Es lo que mejor rinde: casi todo lo que vuelve es de esa marca y entra directo. Se suman a las del perfil del cliente y quedan guardadas como competidores. Proponé vos marcas chicas o medianas del rubro (nunca gigantes ni marketplaces)"),
+        palabras_clave: arr("Frases genéricas a buscar, sin límite (por defecto las del perfil del cliente). Rinden menos que las marcas: usalas para completar"),
         paises: arr("Códigos de país, ej. AR, UY, CL, MX, ES (por defecto AR, ES, MX, US, CO y CL)"),
         total: num("Cantidad total de anuncios aproximada, entre todos los países (por defecto 60). Cada anuncio que trae Apify se paga: no pidas de más"),
         evento: str("Para qué es, en las palabras del usuario. Puede ser más de un evento: 'Black Friday y Cyber Monday'. Vacío = Always On. Con evento solo entran anuncios de venta directa"),
@@ -368,7 +383,13 @@ const TOOLS: Tool[] = [
       if (a.confirmado !== true)
         throw new Error("Antes de lanzar la búsqueda llamá a preparar_busqueda y preguntale al usuario todo junto, en un solo mensaje. Después llamá de nuevo con confirmado=true.");
       const client = await findClient(a.cliente);
-      const keywords = a.palabras_clave?.length ? a.palabras_clave : [...(client.keywords ?? []), ...(client.competitors ?? [])];
+      const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+      const uniq = (xs: string[]) => xs.map((x) => String(x).trim()).filter((x, i, all) => x && all.findIndex((y) => norm(y) === norm(x)) === i);
+      // Las marcas nuevas quedan en el perfil: el robot busca primero por marca y deja entrar directo lo que es de ellas
+      const brands = uniq([...(a.marcas ?? []), ...(client.competitors ?? [])]);
+      if (a.marcas?.length && brands.length !== (client.competitors ?? []).length)
+        await db.from("clients").update({ competitors: brands }).eq("id", client.id);
+      const keywords = uniq([...brands, ...(a.palabras_clave?.length ? a.palabras_clave : client.keywords ?? [])]);
       const countries = a.paises?.length ? a.paises.map((x: string) => x.toUpperCase()) : ["AR", "ES", "MX", "US", "CO", "CL"];
       const total = Math.min(Math.max(Number(a.total) || 60, 20), 1000);
       const nq = Math.max(1, keywords.length || 1) * countries.length;
@@ -395,22 +416,24 @@ const TOOLS: Tool[] = [
       kick();
       return {
         busqueda_id: s.id, estado: scraping.se_va_a_usar ? "en marcha" : "en cola, pero sin cupo gratis: va a quedar en error", evento: s.event, total: s.max_total,
-        palabras_clave: s.keywords, paises: s.countries, scraping: { se_usa: scraping.se_va_a_usar, aviso: scraping.aviso, total_anuncios_gratis_que_quedan: scraping.total_anuncios_gratis_que_quedan },
+        marcas: brands, palabras_clave: s.keywords.filter((k: string) => !brands.includes(k)), paises: s.countries,
+        aviso_marcas: brands.length ? undefined : "Este cliente no tiene marcas competidoras cargadas: la búsqueda sale solo por frases genéricas y rinde poco. Proponele marcas y pasalas en 'marcas'.",
+        scraping: { se_usa: scraping.se_va_a_usar, aviso: scraping.aviso, total_anuncios_gratis_que_quedan: scraping.total_anuncios_gratis_que_quedan },
         ver_avance: `${APP_URL}/clientes/${client.id}?tab=busquedas`,
       };
     },
   },
   {
     name: "estado_busquedas",
-    description: "Muestra las últimas búsquedas con su estado y porcentaje de avance.",
+    description: "Muestra las últimas búsquedas con su estado y porcentaje de avance. Cuando una termina, 'resumen' cuenta cuántos anuncios trajo, cuántos guardó y por qué se descartó el resto: contáselo al usuario en una línea.",
     inputSchema: { type: "object", properties: { limite: num("Cantidad (por defecto 5)") } },
     run: async (a) => {
       const { data } = await db
         .from("searches")
-        .select("id, status, progress, progress_pct, total_found, total_items, provider, units_used, error, countries, event, created_at, clients(name)")
+        .select("id, status, progress, progress_pct, total_found, total_items, provider, units_used, error, countries, event, keywords, stats, created_at, clients(name)")
         .order("created_at", { ascending: false })
         .limit(Math.min(Number(a.limite) || 5, 20));
-      return data;
+      return (data ?? []).map(({ stats, ...s }: any) => ({ ...s, resumen: statsSummary(stats) }));
     },
   },
   {
@@ -671,9 +694,9 @@ const TOOLS: Tool[] = [
     description:
       "Paso 1 para lanzar una búsqueda: devuelve el perfil del cliente y los valores por defecto. " +
       "Charlalo como una persona: en UN solo mensaje preguntale qué quiere encontrar y para qué (puede nombrar uno o varios eventos con sus palabras, ej. 'Black Friday y Cyber'), " +
-      "y proponé vos países, cantidad, formato y palabras clave por defecto para que solo corrija lo que quiera. No lo hagas elegir de una lista. " +
+      "y proponé vos países, cantidad, formato y, sobre todo, MARCAS competidoras para buscar por nombre (las del perfil más 3 a 6 que se te ocurran del rubro y país: chicas o medianas, nunca gigantes ni marketplaces) para que solo corrija lo que quiera. Buscar por marca es lo que más rinde; las frases genéricas son para completar. No lo hagas elegir de una lista. " +
       "En ese mismo mensaje contale, en una línea, con qué herramienta de scraping va a salir y cuánto cupo gratis queda este mes (campo 'scraping'). La herramienta se elige sola según el cupo. " +
-      "Con su respuesta armá evento (sus palabras), que_buscas (lo que contó) y todas las palabras clave que surjan, sin límite, y llamá a empezar_busqueda con confirmado=true.",
+      "Con su respuesta armá evento (sus palabras), que_buscas (lo que contó), marcas y las palabras clave que surjan, y llamá a empezar_busqueda con confirmado=true.",
     inputSchema: { type: "object", properties: { cliente: str("Nombre del cliente") }, required: ["cliente"] },
     run: async (a) => {
       const client = await findClient(a.cliente);
@@ -687,7 +710,13 @@ const TOOLS: Tool[] = [
           { campo: "paises", pregunta: "¿De qué países traemos contenido?", por_defecto: ["AR", "ES", "MX", "US", "CO", "CL"], otros: ["UY", "PY", "BO", "PE", "EC", "BR"] },
           { campo: "total", pregunta: "¿Cuántos anuncios en total (aprox.)?", por_defecto: 60, nota: "Sale del cupo gratis del mes de las herramientas de scraping (ver 'scraping'). No pidas de más" },
           { campo: "tipo_medio", pregunta: "¿Video, imagen o ambos?", por_defecto: "ambos" },
-          { campo: "palabras_clave", pregunta: "¿Sumamos o sacamos palabras clave?", por_defecto: [...(client.keywords ?? []), ...(client.competitors ?? [])] },
+          {
+            campo: "marcas", pregunta: "¿Qué marcas competidoras miramos?", por_defecto: client.competitors ?? [],
+            nota: (client.competitors ?? []).length
+              ? "Proponé además 3 a 6 marcas del rubro que no estén en la lista."
+              : "ATENCIÓN: este cliente no tiene marcas competidoras cargadas y sin marcas la búsqueda rinde muy poco. Proponé vos 5 a 8 marcas del rubro (chicas o medianas, del país principal) y pedile que confirme.",
+          },
+          { campo: "palabras_clave", pregunta: "¿Sumamos o sacamos frases genéricas?", por_defecto: client.keywords ?? [] },
           { campo: "semanal", pregunta: "¿La repetimos cada semana?", por_defecto: false },
         ],
       };
@@ -994,11 +1023,11 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const SERVER_INFO = { name: "pedido-de-creativos", title: "Pedido de Creativos (Grownax)", version: "2.5.0" };
+const SERVER_INFO = { name: "pedido-de-creativos", title: "Pedido de Creativos (Grownax)", version: "2.6.0" };
 const INSTRUCTIONS =
   "Herramienta de la agencia para encontrar referencias de anuncios de la competencia y armar pedidos de creativos. " +
   "Podés hacer todo lo que hace la herramienta: buscar, ver y filtrar anuncios, favoritos, descartes, grupos, clientes y pedidos (crear, editar piezas, regenerar, borrar). " +
-  "Para lanzar una búsqueda: primero preparar_busqueda y charlalo en UN solo mensaje (qué quiere encontrar y para qué, con sus palabras; proponé vos el resto). Con su respuesta, empezar_busqueda con confirmado=true, evento en sus palabras (puede ser más de uno), que_buscas y todas las palabras clave que surjan. " +
+  "Para lanzar una búsqueda: primero preparar_busqueda y charlalo en UN solo mensaje (qué quiere encontrar y para qué, con sus palabras; proponé vos el resto). Con su respuesta, empezar_busqueda con confirmado=true, evento en sus palabras (puede ser más de uno), que_buscas, marcas competidoras (proponé vos varias: buscar por marca es lo que más rinde) y las palabras clave que surjan. Cuando termine, contale el 'resumen' de estado_busquedas. " +
   "Las búsquedas salen por herramientas de scraping con cupo gratis mensual; se elige sola la que tenga cupo. Siempre avisale al usuario cuál se usa y cuánto queda (cupos_scraping, o el campo 'scraping' de preparar_busqueda y empezar_busqueda). " +
   "Los anuncios de catálogo (product_set o {{product.name}}) nunca van en un pedido. " +
   "Si el usuario nombra un grupo, usá listar_grupos / ver_grupo y crear_pedido con grupo: esas referencias las eligió una persona, no las cambies. " +

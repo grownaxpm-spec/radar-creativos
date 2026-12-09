@@ -9,7 +9,7 @@
 // Secretos que usa (Supabase → Edge Functions → Secrets): APIFY_TOKEN, ANTHROPIC_API_KEY (opcional),
 // APIFY_ACTOR y CLAUDE_MODEL (opcionales). SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los pone Supabase solo.
 import { createClient } from "@supabase/supabase-js";
-import { daysActive, hookKey, isBlockedAdvertiser, libraryUrl, matchesRubro, normalizeAd, planQueries, queryKey, rubroRoots, winnerScore, type MediaItem, type NormalizedAd } from "./normalize.ts";
+import { daysActive, hookKey, sameBrand, isBlockedAdvertiser, libraryUrl, matchesRubro, normalizeAd, planQueries, queryKey, rubroRoots, winnerScore, type MediaItem, type NormalizedAd } from "./normalize.ts";
 import { getItems, getRun, sourceUrlOf, startRun } from "./apify.ts";
 import { classifyAds, type ClientProfile } from "./classify.ts";
 import { costOf, fetchHttpAds, pickProvider, type Provider } from "./providers.ts";
@@ -119,7 +119,9 @@ async function start(s: Search, claimed = false) {
     const { data: prev } = await db.from("searches").select("queries").neq("id", s.id).gt("created_at", since).not("queries", "is", null);
     const recent = new Set<string>();
     for (const r of prev ?? []) for (const x of (r.queries ?? []) as { q: string; country: string }[]) recent.add(queryKey(x.q, x.country));
-    const plan = planQueries({ keywords: base, events, countries: s.countries, total: s.max_total ?? 60, recent });
+    // Las marcas competidoras del cliente que estén entre las palabras clave se buscan primero, por su nombre
+    const brands = (await loadClient(s.client_id))?.competitors ?? [];
+    const plan = planQueries({ keywords: base, events, countries: s.countries, total: s.max_total ?? 60, recent, brands });
     const queries = plan.queries.map((x) => ({ ...x, url: libraryUrl(x.q, x.country, s.media_type, s.include_inactive ? "all" : "active") }));
     // Elegir proveedor: el primero (por prioridad) con clave y cupo gratis suficiente para esta búsqueda
     const { providers, remaining } = await loadProviders();
@@ -173,15 +175,19 @@ async function start(s: Search, claimed = false) {
       const deadline = Date.now() + 100_000;
       const all: Record<string, any>[] = [];
       let calls = 0;
+      let creditsLeft: number | null = null;
       const errors: string[] = [];
       for (const x of queries) {
         if (all.length >= plan.planned || Date.now() > deadline) break;
         const r = await fetchHttpAds(prov.config, key, { q: x.q, country: x.country, media: s.media_type }, plan.perQuery, { deadline });
         calls += r.calls;
+        if (typeof r.creditsLeft === "number") creditsLeft = r.creditsLeft;
         if (r.error) errors.push(r.error);
         // Para saber de qué consulta y país vino cada anuncio
         for (const ad of r.ads) all.push({ ...ad, inputUrl: x.url });
       }
+      // El saldo real lo dice la API: así el cupo no queda desfasado si la cuenta se usó por fuera
+      if (creditsLeft !== null) await db.from("scrape_providers").update({ live_remaining: creditsLeft, live_at: new Date().toISOString() }).eq("key", prov.key);
       if (all.length === 0) {
         // Las consultas hechas se gastaron igual
         await setSearch(s.id, { units_used: calls });
@@ -317,7 +323,7 @@ async function tick(id: string, t0: number): Promise<"done" | "more" | "waiting"
 
 async function loadClient(clientId: string | null): Promise<ClientProfile | null> {
   if (!clientId) return null;
-  const { data } = await db.from("clients").select("name, rubro, usp, target, messages, tone, avoid").eq("id", clientId).maybeSingle();
+  const { data } = await db.from("clients").select("name, rubro, usp, target, messages, tone, avoid, competitors").eq("id", clientId).maybeSingle();
   return data as ClientProfile | null;
 }
 
@@ -396,7 +402,11 @@ async function processChunk(
 
   // Se queda si la IA dice que es del rubro; si la IA no lo analizó, tiene que mencionar el rubro o un competidor
   const roots = rubroRoots([s.rubro, ...s.keywords]);
+  // Anuncio de una marca competidora que cargó una persona: es referencia válida aunque la IA dude
+  const brands = ctx.client?.competitors ?? [];
+  const fromBrand = (ad: NormalizedAd) => brands.some((b) => sameBrand(b, ad.page_name));
   const isRelevant = (ad: NormalizedAd) => {
+    if (fromBrand(ad)) return true;
     const r = tags.get(ad.ad_archive_id)?.relevant;
     return r === true || (r === undefined && matchesRubro(ad, roots, s.keywords));
   };
@@ -426,9 +436,14 @@ async function processChunk(
   const queue = [...keep];
   await Promise.all(
     Array.from({ length: 2 }, async () => {
-      for (let x = queue.shift(); x; x = queue.shift()) if (await saveAd(s.id, x.ad, x.query, tags.get(x.ad.ad_archive_id))) saved++;
+      for (let x = queue.shift(); x; x = queue.shift()) {
+        const t = tags.get(x.ad.ad_archive_id);
+        // Lo que se guarda es referencia válida (incluye lo de marcas competidoras que la IA hubiera dudado)
+        if (await saveAd(s.id, x.ad, x.query, t ? { ...t, relevant: true } : t)) saved++;
+      }
     }),
   );
+  st.de_marcas_competidoras = keep.filter(({ ad }) => fromBrand(ad)).length;
   st.guardados = saved;
   await flush();
   return saved;

@@ -60,6 +60,7 @@ export type ClientProfile = {
   messages: string[];
   tone: string | null;
   avoid: string | null;
+  competitors?: string[] | null;
 };
 
 export type AdForAI = {

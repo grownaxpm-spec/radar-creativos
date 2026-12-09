@@ -93,6 +93,22 @@ export function findAds(json: unknown): Record<string, any>[] {
   return best.flatMap((a) => (Array.isArray(a.collated_results) && !a.snapshot ? a.collated_results : [a]));
 }
 
+/** Cuántas consultas le quedan a la cuenta, si la API lo informa en la respuesta (ej. meta.creditsRemaining). */
+export function findCreditsLeft(json: unknown): number | null {
+  const keys = ["creditsRemaining", "credits_remaining", "remaining_credits", "remainingCredits"];
+  let found: number | null = null;
+  const walk = (v: unknown, depth: number) => {
+    if (found !== null || depth > 3 || !v || typeof v !== "object" || Array.isArray(v)) return;
+    for (const k of keys) {
+      const c = (v as any)[k];
+      if (typeof c === "number") { found = c; return; }
+    }
+    for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  walk(json, 0);
+  return found;
+}
+
 /** Busca el cursor de la página siguiente (cada API lo nombra distinto). */
 export function findCursor(json: unknown): string | null {
   const keys = ["cursor", "next_cursor", "nextCursor", "forward_cursor", "next_page_token", "nextPageToken", "end_cursor"];
@@ -137,7 +153,7 @@ export async function fetchHttpAds(
   query: { q: string; country: string; media: string },
   limit: number,
   opts: { maxCalls?: number; deadline?: number; fetchFn?: typeof fetch } = {},
-): Promise<{ ads: Record<string, any>[]; calls: number; error?: string }> {
+): Promise<{ ads: Record<string, any>[]; calls: number; error?: string; creditsLeft?: number | null }> {
   const f = opts.fetchFn ?? fetch;
   apiKey = cleanKey(apiKey, cfg.auth_header ?? cfg.auth_query);
   const vars = {
@@ -149,6 +165,7 @@ export async function fetchHttpAds(
   };
   const ads: Record<string, any>[] = [];
   let cursor: string | null = null;
+  let creditsLeft: number | null = null;
   let calls = 0;
   const maxCalls = opts.maxCalls ?? 10;
   while (ads.length < limit && calls < maxCalls) {
@@ -170,13 +187,14 @@ export async function fetchHttpAds(
       body: method === "POST" ? JSON.stringify(params) : undefined,
     });
     calls++;
-    if (!res.ok) return { ads, calls, error: `respondió ${res.status}: ${(await res.text()).slice(0, 200)}` };
+    if (!res.ok) return { ads, calls, creditsLeft, error: `respondió ${res.status}: ${(await res.text()).slice(0, 200)}` };
     const json = await res.json();
+    creditsLeft = findCreditsLeft(json) ?? creditsLeft;
     const page = findAds(json);
     if (page.length === 0) break;
     ads.push(...page);
     cursor = findCursor(json);
     if (!cursor) break;
   }
-  return { ads: ads.slice(0, limit), calls };
+  return { ads: ads.slice(0, limit), calls, creditsLeft };
 }

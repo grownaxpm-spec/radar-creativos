@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase, type Client, type Search } from "../lib.ts";
+import { searchSummary, supabase, type Client, type Search } from "../lib.ts";
 
 const STATUS: Record<string, string> = { pending: "En cola", starting: "Arrancando…", running: "Buscando…", done: "Lista", error: "Error" };
 
@@ -74,6 +74,7 @@ export default function SearchList({ limit = 50, clientId }: { limit?: number; c
             {s.status === "pending" && Date.now() - new Date(s.created_at).getTime() > 10 * 60000 && (
               <div className="small muted">Sigue en cola hace rato. Apretá “Correr ahora”.</div>
             )}
+            {s.status === "done" && searchSummary(s.stats) && <div className="small muted">{searchSummary(s.stats)}</div>}
             {s.error && <div className="error small">{s.error}</div>}
           </div>
           <div className="right">
