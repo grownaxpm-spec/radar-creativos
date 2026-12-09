@@ -47,8 +47,8 @@ export default function Library({ fixedClientId, hooksOnly, ownAds }: { fixedCli
     }
   });
   const clientId = fixedClientId ?? clientIdState;
-  const [used, setUsed] = useState<Set<string>>(new Set());
-  const [hideUsed, setHideUsed] = useState(false);
+  const [used, setUsed] = useState<Map<string, { id: string; title: string }[]>>(new Map());
+  const [usedFilter, setUsedFilter] = useState<"" | "hide" | "only">("");
   const [onlySale, setOnlySale] = useState(false);
   const [onlySaved, setOnlySaved] = useState(false);
   const [format, setFormat] = useState("");
@@ -80,10 +80,18 @@ export default function Library({ fixedClientId, hooksOnly, ownAds }: { fixedCli
     } catch {
       /* sin almacenamiento */
     }
-    // Anuncios que ya se usaron en pedidos de este cliente (como referencia o como hook)
-    if (clientId)
-      supabase.from("used_ads").select("ad_id").eq("client_id", clientId).then(({ data }) => setUsed(new Set((data ?? []).map((r) => r.ad_id))));
-    else setUsed(new Set());
+    // Anuncios que ya se usaron en pedidos (como referencia o como hook), con el pedido en el que están.
+    // Dentro de un cliente, solo los pedidos de ese cliente; en la biblioteca general, los de todos.
+    let pq = supabase.from("pedidos").select("id, title, hook_ad_ids, pedido_items(ad_id)");
+    if (clientId) pq = pq.eq("client_id", clientId);
+    pq.then(({ data }) => {
+      const m = new Map<string, { id: string; title: string }[]>();
+      for (const p of (data ?? []) as { id: string; title: string; hook_ad_ids: string[] | null; pedido_items: { ad_id: string | null }[] }[]) {
+        const ids = new Set([...(p.hook_ad_ids ?? []), ...p.pedido_items.map((i) => i.ad_id).filter((x): x is string => !!x)]);
+        for (const id of ids) m.set(id, [...(m.get(id) ?? []), { id: p.id, title: p.title }]);
+      }
+      setUsed(m);
+    });
     let sq = supabase.from("saves").select("ad_id");
     sq = clientId ? sq.eq("client_id", clientId) : sq.is("client_id", null);
     sq.then(({ data }) => setSaves(new Set((data ?? []).map((r) => r.ad_id))));
@@ -140,8 +148,8 @@ export default function Library({ fixedClientId, hooksOnly, ownAds }: { fixedCli
   }, [searchId, onlySaved, clientId, onlySaved ? saves : null, format, angle, hookType, order, q, page, hookMode, onlySale, ownAds]);
 
   const visible = useMemo(
-    () => ads.filter((a) => !discards.has(a.id) && !(hideUsed && used.has(a.id))),
-    [ads, discards, hideUsed, used],
+    () => ads.filter((a) => !discards.has(a.id) && !(usedFilter === "hide" && used.has(a.id)) && !(usedFilter === "only" && !used.has(a.id))),
+    [ads, discards, usedFilter, used],
   );
   const groups = useMemo(() => {
     if (!groupBy || hookMode) return [["", visible]] as [string, Ad[]][];
@@ -265,11 +273,11 @@ export default function Library({ fixedClientId, hooksOnly, ownAds }: { fixedCli
         <label className="check" title="Anuncios con oferta, precio o llamado a comprar">
           <input type="checkbox" checked={onlySale} onChange={(e) => setOnlySale(e.target.checked)} /> Solo venta directa
         </label>
-        {clientId && (
-          <label className="check" title="Esconde los anuncios que ya usaste como referencia o hook en un pedido de este cliente">
-            <input type="checkbox" checked={hideUsed} onChange={(e) => setHideUsed(e.target.checked)} /> Ocultar los ya usados en pedidos
-          </label>
-        )}
+        <select value={usedFilter} onChange={(e) => setUsedFilter(e.target.value as "" | "hide" | "only")} title="Anuncios que ya usaste como referencia o hook en un pedido">
+          <option value="">Usados y sin usar</option>
+          <option value="only">Solo los usados en pedidos ({used.size})</option>
+          <option value="hide">Ocultar los usados en pedidos</option>
+        </select>
         <input placeholder="Buscar marca, texto o hook…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       )}
@@ -318,7 +326,7 @@ export default function Library({ fixedClientId, hooksOnly, ownAds }: { fixedCli
                 hookMode={hookMode}
                 selected={sel.ids.includes(ad.id)}
                 hookSelected={sel.hookIds.includes(ad.id)}
-                used={used.has(ad.id)}
+                usedIn={used.get(ad.id)}
                 saved={saves.has(ad.id)}
                 onSelect={() => sel.toggle(ad.id)}
                 onSelectHook={() => sel.toggleHook(ad.id)}

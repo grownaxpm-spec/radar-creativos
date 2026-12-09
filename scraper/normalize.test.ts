@@ -21,7 +21,7 @@ test("anuncio de video (camelCase, apify/facebook-ads-scraper)", () => {
     "AR",
   )!;
   assert.equal(ad.format, "video");
-  assert.equal(ad.media[0].url, "https://v/hd.mp4");
+  assert.equal(ad.media[0].url, "https://v/sd.mp4"); // calidad estándar: pesa menos
   assert.equal(ad.media[0].thumb, "https://v/p.jpg");
   assert.equal(ad.body, "Botas de cuero hechas a mano");
   assert.deepEqual(ad.publisher_platforms, ["facebook", "instagram"]);

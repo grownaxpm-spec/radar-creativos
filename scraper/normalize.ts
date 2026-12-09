@@ -60,11 +60,12 @@ function cleanTemplate(s: string | null): string | null {
   return /^\{\{.*\}\}$/.test(s.trim()) ? null : s;
 }
 
+// Se guarda el video en calidad estándar (pesa varias veces menos que el HD); el HD solo si no hay otro.
 function mediaFrom(src: Raw): MediaItem[] {
   const out: MediaItem[] = [];
   for (const v of pick(src, "videos") ?? []) {
     // Algunas APIs devuelven solo la lista de links
-    const url = typeof v === "string" ? v : pick(v, "videoHdUrl", "video_hd_url", "videoSdUrl", "video_sd_url");
+    const url = typeof v === "string" ? v : pick(v, "videoSdUrl", "video_sd_url", "videoHdUrl", "video_hd_url");
     if (url) out.push({ type: "video", url, thumb: pick(v, "videoPreviewImageUrl", "video_preview_image_url") ?? null });
   }
   const hasVideo = out.length > 0;
@@ -79,7 +80,7 @@ function mediaFrom(src: Raw): MediaItem[] {
     if (url) out.push({ type: "image", url });
   }
   for (const c of pick(src, "cards") ?? []) {
-    const v = pick(c, "videoHdUrl", "video_hd_url", "videoSdUrl", "video_sd_url");
+    const v = pick(c, "videoSdUrl", "video_sd_url", "videoHdUrl", "video_hd_url");
     if (v) out.push({ type: "video", url: v, thumb: pick(c, "videoPreviewImageUrl", "video_preview_image_url") ?? null });
     else {
       const i = pick(c, "originalImageUrl", "original_image_url", "resizedImageUrl", "resized_image_url");

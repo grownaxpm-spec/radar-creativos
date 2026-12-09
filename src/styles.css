@@ -340,3 +340,8 @@ ol.scenes .t { font-family: var(--gx-font-mono); color: var(--gx-blue); font-siz
 .quotas .q-bar { width: 90px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; flex: none; }
 .quotas .q-bar i { display: block; height: 100%; background: var(--accent); }
 .quotas .warn { color: var(--danger); font-weight: 600; }
+
+/* Anuncio que ya está en un pedido */
+.ad.is-used { border-color: #e0a800; }
+.ad .used-pin { position: absolute; left: 8px; bottom: 8px; z-index: 3; background: #ffc928; color: #3d2a00; font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 999px; text-decoration: none; box-shadow: 0 1px 4px #0005; }
+.ad .used-pin:hover { background: #ffd95c; }

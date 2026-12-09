@@ -155,7 +155,7 @@ export default function AdCard({
   selected,
   hookSelected,
   saved,
-  used,
+  usedIn,
   hookMode,
   onSelect,
   onSelectHook,
@@ -167,7 +167,7 @@ export default function AdCard({
   selected: boolean;
   hookSelected: boolean;
   saved: boolean;
-  used?: boolean;
+  usedIn?: { id: string; title: string }[];
   hookMode?: boolean;
   onSelect: () => void;
   onSelectHook: () => void;
@@ -177,7 +177,7 @@ export default function AdCard({
 }) {
   const isVideo = ad.media.some((m) => m.type === "video");
   return (
-    <article className={`ad ${selected ? "selected" : ""} ${hookSelected ? "hook-selected" : ""}`}>
+    <article className={`ad ${selected ? "selected" : ""} ${hookSelected ? "hook-selected" : ""} ${usedIn?.length ? "is-used" : ""}`}>
       <div className="ad-top">
         <div className="picks">
           <label className="pick" title="Usarlo como referencia de una pieza del pedido">
@@ -193,6 +193,11 @@ export default function AdCard({
           ✕ Descartar
         </button>
         <MediaView media={ad.media} clip={hookMode} onOpen={onOpen} link={ad.snapshot_url} />
+        {!!usedIn?.length && (
+          <a className="used-pin" href={`/pedidos/${usedIn[0].id}`} title={`Ya está en: ${usedIn.map((p) => p.title).join(" · ")}`} onClick={(e) => e.stopPropagation()}>
+            📌 En pedido{usedIn.length > 1 ? ` (${usedIn.length})` : ""}
+          </a>
+        )}
       </div>
       <div className="ad-body" onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
         <div className="row between">
@@ -212,7 +217,7 @@ export default function AdCard({
           </span>
         </div>
         <div className="chips">
-          {used && <span className="chip used">Ya usado en un pedido</span>}
+          {!!usedIn?.length && <span className="chip used" title={usedIn.map((p) => p.title).join(" · ")}>Usado en: {usedIn[0].title.replace(/ ?Pedido de creativos ?-? ?/i, " · ").slice(0, 42)}{usedIn.length > 1 ? ` +${usedIn.length - 1}` : ""}</span>}
           {!hookMode && <span className="chip">{formatLabel(ad.format)}</span>}
           {ad.direct_sale && <span className="chip sale">Venta directa</span>}
           {ad.hook_type && <span className="chip hook">{ad.hook_type}</span>}
